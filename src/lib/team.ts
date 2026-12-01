@@ -57,6 +57,7 @@ export const PROCESS_FIELDS = [
   'reporting_to', 'documents_received', 'offer_sent_at',
   'primary_attendance', 'primary_attendance_note', 'primary_reschedules',
   'secondary_attendance', 'secondary_attendance_note', 'secondary_reschedules',
+  'salary_status', 'salary_call_date', 'salary_call_time', 'salary_note', 'salary_by',
 ] as const;
 
 type StepFields = Pick<

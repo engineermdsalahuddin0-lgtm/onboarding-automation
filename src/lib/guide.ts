@@ -132,7 +132,7 @@ export const FLOW: FlowStep[] = [
     where: 'The candidate\'s card', to: '/buckets', tour: 'card', example: (c) => c.primary_status === 'selected' && (c.secondary_status === 'pending' || c.secondary_status === 'scheduled'),
   },
   {
-    title: 'Final decision', body: 'Send the confirmation letter, or reject. Either one locks the process, and the head of the team is told.',
+    title: 'Final decision', body: 'First the salary negotiation: call the merit candidate. Accepted opens the confirmation letter; Turned down rejects them. The letter or a rejection locks the process, and the head of the team is told.',
     where: 'The candidate\'s card', to: '/selected', tour: 'card', example: (c) => c.secondary_status === 'selected' && !c.final_decision,
   },
   { title: 'Joining', body: 'Call for joining, record the documents, then Joined or Did not confirm. The head of the team is told.', where: 'Selected', to: '/selected', tour: 'selected' },

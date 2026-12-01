@@ -268,6 +268,8 @@ export type JoiningStatus = 'pending' | 'offer_sent' | 'accepted' | 'joined' | '
 export type ParseMethod = 'manual' | 'rules' | 'ai' | 'form';
 export type SelectionCategory = 'merit' | 'waiting';
 export type FinalDecision = 'confirmed' | 'rejected';
+/** The salary call before the letter: not held yet, the candidate accepted, or turned the offer down. */
+export type SalaryStatus = '' | 'accepted' | 'turned_down';
 
 export interface InterviewerScore {
   name: string;
@@ -381,6 +383,14 @@ export interface Candidate extends CandidateProfileFields {
   secondary_attendance_note: string;
   secondary_reschedules: number;
   selection_category: SelectionCategory | null;
+
+  /** HR or an admin calls a merit candidate about the salary. Accepted opens the letter; turned down rejects. */
+  salary_status: SalaryStatus;
+  salary_call_date: string | null;
+  salary_call_time: string;
+  /** What was said on the salary call: the figure asked for, the budget, the reason for saying no. */
+  salary_note: string;
+  salary_by: string;
 
   /** Set once a confirmation letter goes out or the candidate is rejected. From then on the process is locked. */
   final_decision: FinalDecision | null;

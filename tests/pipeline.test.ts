@@ -33,6 +33,7 @@ import {
   recommendations,
   recommendationSummary,
   recordJoiningCall,
+  recordSalary,
   rejectDecision,
   rejectScreening,
   scheduleFinal,
@@ -276,6 +277,40 @@ describe('pipeline', () => {
     expect(stepBack(reopened)?.label).toBe('Undo final result');
   });
 
+  it('records an accepted salary call, keeps the agreed salary, and can be undone before the letter', () => {
+    const SALARY = { callDate: '2026-11-13', callTime: '12:00', note: ' Agreed to 40,000 ', salary: 40000, by: 'HR' };
+    const accepted = { ...fullySelected(), ...recordSalary('accepted', SALARY) };
+    expect(accepted).toMatchObject({ salary_status: 'accepted', salary_call_date: '2026-11-13', salary_call_time: '12:00', salary_note: 'Agreed to 40,000', salary_by: 'HR', offered_salary: 40000, final_decision: null });
+    expect(isLocked(accepted)).toBe(false);
+    expect(stageOf(accepted).label).toBe('Final selected');
+    expect(processSteps(accepted).find((step) => step.key === 'decision')?.detail).toBe('Salary agreed');
+    expect(stepBack(accepted)?.label).toBe('Undo salary negotiation');
+    expect({ ...accepted, ...stepBack(accepted)!.patch }).toMatchObject({ salary_status: '', salary_call_date: null, secondary_status: 'selected' });
+    // Without a salary given, the offered salary on record is left alone.
+    expect(recordSalary('accepted', { callDate: '2026-11-13', callTime: '' })).not.toHaveProperty('offered_salary');
+  });
+
+  it('rejects and locks when the candidate turns the salary down, and an admin unlock reopens the salary call', () => {
+    const turned = { ...fullySelected(), ...recordSalary('turned_down', { callDate: '2026-11-13', callTime: '12:00', note: 'Asked for 50,000', salary: 50000, by: 'HR', now: '2026-11-13T06:00:00Z' }) };
+    expect(turned).toMatchObject({
+      salary_status: 'turned_down', final_decision: 'rejected', secondary_status: 'rejected', selection_category: null,
+      decision_date: '2026-11-13', decision_time: '12:00', informed_date: '2026-11-13', informed_time: '12:00', decided_by: 'HR',
+    });
+    expect(turned).not.toHaveProperty('offered_salary', 50000);
+    expect(valid(turned)).toBe(true);
+    expect(isLocked(turned)).toBe(true);
+    expect(isRejected(turned)).toBe(true);
+    expect(stageOf(turned)).toMatchObject({ key: 'rej_salary', label: 'Rejected · Salary' });
+    expect(nextAction(turned)).toBe('Locked · Turned down the salary 13 Nov');
+    expect(processSteps(turned).find((step) => step.key === 'decision')).toMatchObject({ state: 'stopped', detail: 'Turned down salary 13 Nov' });
+    expect(fillsVacancy(turned)).toBe(false);
+
+    const reopened = { ...turned, ...unlockDecision(turned) };
+    expect(reopened).toMatchObject({ final_decision: null, salary_status: '', secondary_status: 'selected', selection_category: 'merit' });
+    expect(valid(reopened)).toBe(true);
+    expect(nextAction(reopened)).toBe('Next: salary negotiation');
+  });
+
   it('leaves no decision behind when a stage is undone', () => {
     const selected = fullySelected();
     expect({ ...selected, ...stepBack(selected)!.patch }).toMatchObject({ final_decision: null, decision_date: null, joining_status: 'pending' });
@@ -304,7 +339,8 @@ describe('pipeline', () => {
     expect(steps.find((step) => step.key === 'decision')?.detail).toBe('Joins 1 Dec, 9:00 AM');
     expect(nextAction(confirmed)).toBe('Next: call for joining');
     expect(nextAction(fresh())).toBe('Next: review the CV');
-    expect(nextAction(fullySelected())).toBe('Next: send confirmation letter');
+    expect(nextAction(fullySelected())).toBe('Next: salary negotiation');
+    expect(nextAction({ ...fullySelected(), salary_status: 'accepted' })).toBe('Next: send confirmation letter');
   });
 
   it('records the joining call and the day the candidate confirms, which can differ from the letter', () => {

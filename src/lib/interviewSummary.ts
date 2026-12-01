@@ -64,6 +64,7 @@ const REJECTION_STEPS: { key: string; label: string }[] = [
   { key: 'rej_call', label: 'On the call (turned it down)' },
   { key: 'rej_primary', label: 'At the primary interview' },
   { key: 'rej_secondary', label: 'At the final interview' },
+  { key: 'rej_salary', label: 'Turned down the salary' },
   { key: 'declined', label: 'Did not confirm joining' },
 ];
 

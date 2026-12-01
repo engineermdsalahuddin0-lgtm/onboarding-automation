@@ -477,6 +477,15 @@ async function main() {
   // --- Final decision and the lock, through the real trigger
   await page.goto(`${BASE}/selected`);
   await page.getByRole('row', { name: /Rupa Akter/ }).getByRole('cell').last().click();
+  // The salary is agreed on a call first; only then is the letter offered.
+  await step('Salary negotiation').click();
+  const salary = page.getByRole('dialog', { name: 'Salary negotiation: Rupa Akter' });
+  await salary.getByRole('radio', { name: 'Accepted' }).click();
+  await salary.getByLabel('Agreed monthly salary (BDT)').fill('38000');
+  await salary.getByRole('button', { name: 'Save', exact: true }).click();
+  await salary.waitFor({ state: 'detached' });
+  const agreed = (await supabase.db.query('select salary_status, offered_salary from public.candidates where id = $1', [person.id])).rows[0];
+  check('Salary call stored', agreed.salary_status === 'accepted' && Number(agreed.offered_salary) === 38000, JSON.stringify(agreed));
   await step('Send confirmation letter').click();
   const letter = page.getByRole('dialog', { name: /Send confirmation letter to Rupa/ });
   await letter.getByLabel('Selected on: time').fill('16:00');

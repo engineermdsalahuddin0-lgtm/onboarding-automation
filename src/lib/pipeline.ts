@@ -21,7 +21,7 @@ type PipelineFields = Pick<
   | 'final_decision'
   | 'primary_attendance'
   | 'secondary_attendance'
->;
+> & Partial<Pick<Candidate, 'salary_status'>>;
 
 export type Round = 'primary' | 'secondary';
 
@@ -40,6 +40,7 @@ export function stageOf(c: PipelineFields): StageInfo {
   }
   const finalMissed = missedText(c.secondary_attendance);
   const primaryMissed = missedText(c.primary_attendance);
+  if (c.final_decision === 'rejected' && c.salary_status === 'turned_down') return { key: 'rej_salary', label: 'Rejected · Salary', tone: 'bad' };
   if (c.secondary_status === 'selected') return { key: 'selected', label: 'Final selected', tone: 'good' };
   if (c.secondary_status === 'rejected') return { key: 'rej_secondary', label: finalMissed ? `Rejected · ${finalMissed} (Final)` : 'Rejected · Final', tone: 'bad' };
   if (c.secondary_status === 'scheduled') {
@@ -81,6 +82,7 @@ export const LOCKED_FIELDS = [
   'selection_category', 'final_decision', 'decision_date', 'decision_time', 'informed_date', 'informed_time',
   'joining_date', 'joining_time',
   'primary_attendance', 'primary_reschedules', 'secondary_attendance', 'secondary_reschedules',
+  'salary_status',
 ] as const;
 
 // Each helper returns only the columns that change. Moving a stage backwards clears everything
@@ -103,7 +105,16 @@ const CLEAR_DECISION: Partial<Candidate> = {
   offer_sent_at: null,
 };
 
+const CLEAR_SALARY: Partial<Candidate> = {
+  salary_status: '',
+  salary_call_date: null,
+  salary_call_time: '',
+  salary_note: '',
+  salary_by: '',
+};
+
 const CLEAR_SECONDARY: Partial<Candidate> = {
+  ...CLEAR_SALARY,
   secondary_message_status: 'not_sent',
   secondary_message_sent_at: null,
   secondary_status: 'pending',
@@ -462,6 +473,29 @@ export function rejectDecision(opts: {
 }
 
 /**
+ * Before the letter, HR or an admin calls a merit candidate about the salary. Accepted: the agreed figure
+ * is kept as the offered salary and the letter can go out. Turned down: the candidate is rejected on that
+ * call, which is also when they were told, and the process locks like any final rejection.
+ */
+export function recordSalary(
+  outcome: 'accepted' | 'turned_down',
+  opts: { callDate: string; callTime: string; note?: string; salary?: number | null; by?: string; now?: string },
+): Partial<Candidate> {
+  const call: Partial<Candidate> = {
+    salary_status: outcome,
+    salary_call_date: opts.callDate,
+    salary_call_time: opts.callTime,
+    salary_note: opts.note?.trim() ?? '',
+    salary_by: opts.by ?? '',
+  };
+  if (outcome === 'accepted') return { ...call, ...(opts.salary !== undefined ? { offered_salary: opts.salary } : {}) };
+  return {
+    ...call,
+    ...rejectDecision({ rejectedDate: opts.callDate, rejectedTime: opts.callTime, informedDate: opts.callDate, informedTime: opts.callTime, by: opts.by, now: opts.now }),
+  };
+}
+
+/**
  * After the letter, HR calls the candidate to fix the joining. The candidate may confirm the offered
  * day or another one; until they confirm, only the call is recorded.
  */
@@ -490,8 +524,12 @@ export function joiningWhen(c: Pick<Candidate, 'joining_date' | 'joining_time' |
     : { date: c.joining_date, time: c.joining_time, confirmed: false };
 }
 
-/** Admin only, for a decision recorded by mistake: reopens the decision step and nothing before it. */
-export function unlockDecision(): Partial<Candidate> {
+/**
+ * Admin only, for a decision recorded by mistake: reopens the decision step and nothing before it.
+ * A salary turned down goes back to the merit list with the salary call still to make.
+ */
+export function unlockDecision(c?: Pick<Candidate, 'salary_status'>): Partial<Candidate> {
+  if (c?.salary_status === 'turned_down') return { ...CLEAR_DECISION, ...CLEAR_SALARY, secondary_status: 'selected', selection_category: 'merit' };
   return { ...CLEAR_DECISION };
 }
 
@@ -553,10 +591,11 @@ export function stepBack(c: PipelineFields): { label: string; patch: Partial<Can
   if (isLocked(c)) return null;
   // "Not interested" on the follow-up call is undone back to absent, so the call can be recorded again.
   const missedBefore = (attendance: Attendance | undefined): Attendance => (attendance === 'not_interested' ? 'absent' : attendance ?? '');
+  if (c.secondary_status === 'selected' && c.salary_status === 'accepted') return { label: 'Undo salary negotiation', patch: { ...CLEAR_SALARY } };
   if (c.secondary_status === 'selected' || c.secondary_status === 'rejected') {
     return {
       label: 'Undo final result',
-      patch: { ...CLEAR_DECISION, secondary_status: 'scheduled', selection_category: null, secondary_attendance: missedBefore(c.secondary_attendance) },
+      patch: { ...CLEAR_DECISION, ...CLEAR_SALARY, secondary_status: 'scheduled', selection_category: null, secondary_attendance: missedBefore(c.secondary_attendance) },
     };
   }
   if (c.secondary_status === 'scheduled' && c.secondary_attendance) return { label: `Undo "${missedText(c.secondary_attendance)}"`, patch: clearMissed('secondary') };
@@ -644,7 +683,8 @@ export function processSteps(c: ProcessFields): ProcessStep[] {
       'decision',
       c.final_decision === 'confirmed' ? 'done' : c.final_decision === 'rejected' ? 'stopped' : 'current',
       c.final_decision === 'confirmed' ? `Joins ${when(joiningWhen(c).date, joiningWhen(c).time)}`
-        : c.final_decision === 'rejected' ? `Rejected ${dayMonth(c.decision_date)}`
+        : c.final_decision === 'rejected' ? (c.salary_status === 'turned_down' ? `Turned down salary ${dayMonth(c.decision_date)}` : `Rejected ${dayMonth(c.decision_date)}`)
+        : c.secondary_status === 'selected' && c.selection_category === 'merit' && c.salary_status === 'accepted' ? 'Salary agreed'
         : c.secondary_status === 'selected' && c.selection_category ? CATEGORY_LABELS[c.selection_category] : '',
     ],
   ];
@@ -744,7 +784,7 @@ export function nextAction(c: ProcessFields): string {
   if (c.joining_status === 'declined') return 'Did not confirm';
   if (c.joining_status === 'accepted') return `Joins ${when(c.joining_confirmed_date, c.joining_confirmed_time)} (confirmed)`;
   if (c.final_decision === 'confirmed') return c.joining_call_date ? 'Called for joining, no day confirmed' : 'Next: call for joining';
-  if (c.final_decision === 'rejected') return `Locked · Rejected ${dayMonth(c.decision_date)}`;
+  if (c.final_decision === 'rejected') return c.salary_status === 'turned_down' ? `Locked · Turned down the salary ${dayMonth(c.decision_date)}` : `Locked · Rejected ${dayMonth(c.decision_date)}`;
   if (c.screening_status === 'rejected' || c.call_status === 'reject' || c.primary_status === 'rejected') return 'Process stopped';
   if (c.screening_status === 'new') return 'Next: review the CV';
   if (c.call_status === 'followup') return c.followup_on ? `Next: call again ${when(c.followup_on, c.followup_time)}` : 'Next: call again';
@@ -762,6 +802,7 @@ export function nextAction(c: ProcessFields): string {
   if (c.secondary_status === 'scheduled') return `Final on ${when(c.secondary_date, c.secondary_time)}`;
   if (c.secondary_status === 'rejected') return 'Next: record the rejection';
   if (c.selection_category === 'waiting') return 'On the waiting list';
+  if (c.salary_status !== 'accepted') return 'Next: salary negotiation';
   return 'Next: send confirmation letter';
 }
 

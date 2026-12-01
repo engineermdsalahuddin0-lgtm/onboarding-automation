@@ -62,7 +62,8 @@ function interviewStep(title: string, r: Round, reached: Candidate[], today: str
     title,
     node: box(`${id}.selected`, 'Selected', 'pass', passed, sentence(`${share(passed.length, reached.length)} passed`, days(reached, r), interviewers.length > 0 ? interviewers.join(', ') : ''), (c) => score(round(c, r).score) || nowAt(c)),
     branches: [
-      box(`${id}.rejected`, 'Rejected', 'rejected', of((x) => x.status === 'rejected'), 'Rejected at this interview, or for not coming to it.', (c) => missedText(round(c, r).attendance) || score(round(c, r).score)),
+      box(`${id}.rejected`, 'Rejected', 'rejected', of((x) => x.status === 'rejected'), r === 'secondary' ? 'Rejected at this interview, for not coming to it, or on the salary call after it.' : 'Rejected at this interview, or for not coming to it.',
+        (c) => (r === 'secondary' && c.salary_status === 'turned_down' ? 'Turned down the salary' : missedText(round(c, r).attendance) || score(round(c, r).score))),
       box(`${id}.absent`, 'Absent', 'hold', of((x) => x.status === 'scheduled' && x.attendance === 'absent'), 'Did not come and did not tell us.', (c) => `Missed ${when(c)}`),
       box(`${id}.cant`, "Can't attend", 'hold', of((x) => x.status === 'scheduled' && x.attendance === 'cant_attend'), 'Told us they cannot come.', (c) => round(c, r).note || `Was set for ${when(c)}`),
       box(`${id}.due`, 'Result due', 'todo', of((x, c) => waiting(x, c) && Boolean(x.date) && (x.date as string) < today), 'The interview day has passed; the result is not in yet.', when),
@@ -112,7 +113,7 @@ export function bucketFlow(items: Candidate[], today: string, interviewers: { pr
       node: box('decision.letter', 'Letter sent', 'pass', letters, `${share(letters.length, finalPassed.length)} got the confirmation letter.`, (c) => `Joins ${whenText(joiningWhen(c).date, joiningWhen(c).time) || 'day not set'}`),
       branches: [
         box('decision.waiting', 'Waiting list', 'hold', finalPassed.filter((c) => c.final_decision === null && c.selection_category === 'waiting'), 'Passed both interviews and kept as backup.', () => 'Waiting list'),
-        box('decision.due', 'Decision due', 'todo', finalPassed.filter((c) => c.final_decision === null && c.selection_category !== 'waiting'), 'Passed both interviews; the letter is still to go out.', (c) => (c.selection_category === 'merit' ? 'Merit list' : 'Not decided')),
+        box('decision.due', 'Decision due', 'todo', finalPassed.filter((c) => c.final_decision === null && c.selection_category !== 'waiting'), 'Passed both interviews; the salary call or the letter is still to come.', (c) => (c.selection_category !== 'merit' ? 'Not decided' : c.salary_status === 'accepted' ? 'Salary agreed, letter to send' : 'Merit list, salary call to make')),
       ],
     },
     {

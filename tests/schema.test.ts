@@ -297,6 +297,20 @@ describe('pipeline rules in the database', () => {
     await expect(as(HR, `update candidates set screening_status = 'new' where id = $1`, [id])).rejects.toThrow(/locked/);
   });
 
+  it('records the salary call: accepted keeps the process open, turned down is a locked rejection', async () => {
+    const id = await selected();
+    await expect(as(HR, `update candidates set salary_status = 'maybe', salary_call_date = '2026-11-13' where id = $1`, [id])).rejects.toThrow(/salary_values/);
+    await expect(as(HR, `update candidates set salary_status = 'accepted' where id = $1`, [id])).rejects.toThrow(/salary_values/);
+    await expect(as(HR, `update candidates set salary_status = 'turned_down', salary_call_date = '2026-11-13' where id = $1`, [id])).rejects.toThrow(/salary_values/);
+    const [accepted] = await as(HR, `update candidates set salary_status = 'accepted', salary_call_date = '2026-11-13', salary_call_time = '12:00', offered_salary = 40000 where id = $1 returning final_decision`, [id]);
+    expect(accepted.final_decision).toBeNull();
+    const [turned] = await as(HR, `update candidates set salary_status = 'turned_down', ${REJECT} where id = $1 returning final_decision`, [id]);
+    expect(turned.final_decision).toBe('rejected');
+    await expect(as(HR, `update candidates set salary_status = 'accepted' where id = $1`, [id])).rejects.toThrow(/locked/);
+    const events = await as(ADMIN, `select to_value from candidate_events where candidate_id = $1 and field = 'salary_status' order by created_at`, [id]);
+    expect(events.map((e: { to_value: string }) => e.to_value)).toEqual(['accepted', 'turned_down']);
+  });
+
   it('keeps joining paperwork and the outcome open after the lock', async () => {
     const id = await selected();
     await as(HR, `update candidates set ${CONFIRM} where id = $1`, [id]);

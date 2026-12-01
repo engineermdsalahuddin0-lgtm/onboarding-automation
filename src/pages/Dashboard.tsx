@@ -323,7 +323,10 @@ function buildWorkList(candidates: Candidate[], buckets: CvBucket[], only?: (key
   add('message', Calendar, 'messaging', (c) => matchesStageFilter(c, 'messaging'), (n, name) => `${plural(n, 'primary schedule')} to set: ${name}`);
   add('final', Calendar, 'secondary', (c) => c.primary_status === 'selected' && c.secondary_status === 'pending', (n, name) => `${plural(n, 'final schedule')} to set: ${name}`);
   add('screen', FileUser, 'new', (c) => c.screening_status === 'new', (n, name) => `${plural(n, 'new CV')} to screen: ${name}`);
-  add('offer', Send, 'decision', (c) => c.selection_category === 'merit' && c.joining_status === 'pending', (n, name) => `${plural(n, 'confirmation letter')} to send: ${name}`);
+  // The salary is agreed on a call first; only then does the letter go out.
+  add('salary', PhoneCall, 'decision', (c) => c.selection_category === 'merit' && c.joining_status === 'pending' && c.final_decision === null && c.salary_status !== 'accepted',
+    (n, name) => `${plural(n, 'salary call')} to make: ${name}`);
+  add('offer', Send, 'decision', (c) => c.selection_category === 'merit' && c.joining_status === 'pending' && c.salary_status === 'accepted', (n, name) => `${plural(n, 'confirmation letter')} to send: ${name}`);
   add('joining-call', PhoneCall, 'confirmed', (c) => c.final_decision === 'confirmed' && c.joining_status === 'offer_sent', (n, name) => `${plural(n, 'joining call')} to make: ${name}`);
   // Only a position where someone is actually waiting has a decision to make.
   const waitingIn = new Set(candidates.filter((c) => c.selection_category === 'waiting' && c.joining_status !== 'declined').map((c) => c.bucket_id));

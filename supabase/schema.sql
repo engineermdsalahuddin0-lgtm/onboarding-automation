@@ -417,6 +417,13 @@ alter table public.candidates add column if not exists primary_reschedules int n
 alter table public.candidates add column if not exists secondary_attendance text not null default '';
 alter table public.candidates add column if not exists secondary_attendance_note text not null default '';
 alter table public.candidates add column if not exists secondary_reschedules int not null default 0;
+-- The salary call before the letter: HR or an admin calls a merit candidate. Accepted opens the letter;
+-- turned down is a final rejection, recorded on that call.
+alter table public.candidates add column if not exists salary_status text not null default '';
+alter table public.candidates add column if not exists salary_call_date date;
+alter table public.candidates add column if not exists salary_call_time text not null default '';
+alter table public.candidates add column if not exists salary_note text not null default '';
+alter table public.candidates add column if not exists salary_by text not null default '';
 
 -- A panel's score is the average of its interviewers, so it can be a fraction.
 alter table public.candidates alter column primary_score type numeric(4, 1);
@@ -475,6 +482,16 @@ alter table public.candidates add constraint joining_confirmed_needs_call
   check (joining_confirmed_date is null or (
     final_decision = 'confirmed' and joining_call_date is not null and joining_confirmed_date >= joining_call_date
   ));
+
+-- A salary call is held with someone who passed the final interview, on the day it says. Turning the
+-- salary down is a final rejection.
+alter table public.candidates drop constraint if exists salary_values;
+alter table public.candidates add constraint salary_values check (
+  salary_status in ('', 'accepted', 'turned_down')
+  and (salary_status = '' or salary_call_date is not null)
+  and (salary_status <> 'accepted' or secondary_status in ('selected', 'rejected'))
+  and (salary_status <> 'turned_down' or final_decision is not distinct from 'rejected')
+);
 
 -- A missed interview is one that was scheduled. Saying no on the follow-up call ends that interview as rejected.
 alter table public.candidates drop constraint if exists attendance_values;
@@ -626,7 +643,8 @@ declare
     'secondary_message_status', 'secondary_status', 'secondary_date', 'secondary_time', 'secondary_panel', 'secondary_score',
     'selection_category', 'final_decision', 'decision_date', 'decision_time', 'informed_date', 'informed_time',
     'joining_date', 'joining_time',
-    'primary_attendance', 'primary_reschedules', 'secondary_attendance', 'secondary_reschedules'
+    'primary_attendance', 'primary_reschedules', 'secondary_attendance', 'secondary_reschedules',
+    'salary_status'
   ];
 begin
   if old.final_decision is null or auth.uid() is null then
@@ -682,7 +700,8 @@ declare
     'joining_confirmed_date', 'joining_confirmed_time', 'joining_remarks', 'offered_salary', 'employee_code', 'probation_period',
     'reporting_to', 'documents_received', 'offer_sent_at',
     'primary_attendance', 'primary_attendance_note', 'primary_reschedules',
-    'secondary_attendance', 'secondary_attendance_note', 'secondary_reschedules'
+    'secondary_attendance', 'secondary_attendance_note', 'secondary_reschedules',
+    'salary_status', 'salary_call_date', 'salary_call_time', 'salary_note', 'salary_by'
   ];
 begin
   if auth.uid() is null then
@@ -773,7 +792,7 @@ declare
   tracked text[] := array[
     'screening_status', 'call_status', 'message_status', 'primary_status',
     'secondary_message_status', 'secondary_status', 'selection_category', 'final_decision', 'joining_status', 'bucket_id',
-    'primary_attendance', 'primary_reschedules', 'secondary_attendance', 'secondary_reschedules'
+    'primary_attendance', 'primary_reschedules', 'secondary_attendance', 'secondary_reschedules', 'salary_status'
   ];
 begin
   select coalesce(full_name, email, '') into actor from public.profiles where id = auth.uid();

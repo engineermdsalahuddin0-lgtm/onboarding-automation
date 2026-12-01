@@ -17,6 +17,7 @@ import {
   normalizePhone,
   panelColumns,
   recordJoiningCall,
+  recordSalary,
   rejectDecision,
   rejectMissed,
   rejectScreening,
@@ -666,6 +667,126 @@ export function RejectionFields({ dates, onChange }: { dates: RejectionDates; on
       <DateTimeField label="Rejected on" required date={dates.rejectedDate} time={dates.rejectedTime} onDate={(rejectedDate) => set({ rejectedDate })} onTime={(rejectedTime) => set({ rejectedTime })} />
       <DateTimeField label="Candidate informed on" required min={dates.rejectedDate} date={dates.informedDate} time={dates.informedTime} onDate={(informedDate) => set({ informedDate })} onTime={(informedTime) => set({ informedTime })} />
     </div>
+  );
+}
+
+const SALARY_OUTCOMES: { value: 'accepted' | 'turned_down'; label: string }[] = [
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'turned_down', label: 'Turned down' },
+];
+
+/**
+ * Before the letter: HR or an admin calls a merit candidate about the salary. Accepted keeps the agreed
+ * figure and opens the confirmation letter. Turned down rejects the candidate and locks the process.
+ */
+export function SalaryDialog({ candidate, onClose }: { candidate: Candidate; onClose: () => void }) {
+  const { updateCandidate, user } = useStore();
+  const toast = useToast();
+  const today = todayIso();
+  const [outcome, setOutcome] = useState<'accepted' | 'turned_down' | ''>(candidate.salary_status === 'accepted' ? 'accepted' : '');
+  const [callDate, setCallDate] = useState(candidate.salary_call_date ?? today);
+  const [callTime, setCallTime] = useState(candidate.salary_call_time || nowTime());
+  const [salary, setSalary] = useState(candidate.offered_salary?.toString() ?? '');
+  const [note, setNote] = useState(candidate.salary_note ?? '');
+  const [busy, setBusy] = useState(false);
+  const turningDown = outcome === 'turned_down';
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!outcome) return;
+    setBusy(true);
+    try {
+      await updateCandidate(candidate.id, recordSalary(outcome, {
+        callDate,
+        callTime,
+        note,
+        salary: outcome === 'accepted' ? (salary ? Number(salary) : null) : undefined,
+        by: user?.full_name || user?.email || '',
+      }));
+      toast(turningDown
+        ? `${candidate.full_name}: saved. Turned down the salary, so rejected, and the process is now locked.`
+        : `${candidate.full_name}: saved. Salary accepted. Next: send the confirmation letter.`);
+      onClose();
+    } catch (error) {
+      toast(errorText(error), 'bad');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title={`Salary negotiation: ${candidate.full_name}`}
+      description={
+        <>
+          {candidate.expected_salary && <>Expected salary on the CV: <strong className="tabular">{candidate.expected_salary}</strong> · </>}
+          {candidate.phone ? <a className="tabular underline" href={`tel:${candidate.phone}`}>{candidate.phone}</a> : 'No mobile on record.'}
+        </>
+      }
+      onClose={onClose}
+      width="max-w-2xl"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="salary-form" variant={turningDown ? 'danger' : 'primary'} loading={busy} disabled={!outcome}>
+            {turningDown ? 'Save and reject' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      <form id="salary-form" onSubmit={submit} className="grid gap-4">
+        <fieldset>
+          <legend className="mb-2 text-sm font-semibold">What did the candidate say? <span className="text-red-800">*</span></legend>
+          <div role="radiogroup" aria-label="What did the candidate say?" className="flex flex-wrap gap-2">
+            {SALARY_OUTCOMES.map(({ value, label }) => {
+              const chosen = outcome === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={chosen}
+                  onClick={() => setOutcome(value)}
+                  className={classNames(
+                    'min-w-32 rounded-lg border px-4 py-2 text-sm font-medium transition-colors',
+                    chosen
+                      ? value === 'accepted' ? 'border-brand-700 bg-brand-700 text-white' : 'border-red-700 bg-red-700 text-white'
+                      : 'border-line-strong bg-surface text-ink-soft hover:bg-hover',
+                  )}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <DateTimeField label="Called on" required max={today} date={callDate} time={callTime} onDate={setCallDate} onTime={setCallTime} />
+          {outcome === 'accepted' && (
+            <TextInput
+              label="Agreed monthly salary (BDT)"
+              type="number"
+              min={0}
+              value={salary}
+              onChange={(e) => setSalary(e.target.value)}
+              hint="Goes into the confirmation letter."
+            />
+          )}
+        </div>
+        <TextArea
+          label="Remarks (optional)"
+          rows={3}
+          maxLength={2000}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={turningDown ? 'e.g. Asked for 50,000; our budget is 38,000' : 'e.g. Asked for 45,000; agreed to 40,000 with a review after probation'}
+        />
+        {turningDown && (
+          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900">
+            Saving rejects {candidate.full_name} on this call and locks the process. Only an admin can unlock it.
+          </p>
+        )}
+      </form>
+    </Dialog>
   );
 }
 

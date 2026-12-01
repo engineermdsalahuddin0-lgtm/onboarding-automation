@@ -14,6 +14,7 @@ import {
   FilePen,
   FileQuestion,
   FileText,
+  HandCoins,
   Lock,
   LockOpen,
   MessageSquareHeart,
@@ -41,7 +42,7 @@ import type { Candidate, CandidateEvent, CvReviewSession, EditStep, InterviewerS
 import { CorrectionsStrip, RequestCorrectionDialog } from './Corrections';
 import { HandoverDialog } from './HandoverDialog';
 import { AssessmentsSection, InterviewMarksDialog, interviewReached } from './InterviewPanel';
-import { CallDialog, DecisionDialog, InterviewResultDialog, JoiningCallDialog, JoiningDialog, MissedDialog, NewDateDialog, RejectMissedDialog, ReviewLinkDialog, ScheduleDialog, ScreeningRejectDialog } from './PipelineDialogs';
+import { CallDialog, DecisionDialog, InterviewResultDialog, JoiningCallDialog, JoiningDialog, MissedDialog, NewDateDialog, RejectMissedDialog, ReviewLinkDialog, SalaryDialog, ScheduleDialog, ScreeningRejectDialog } from './PipelineDialogs';
 import { ProcessBar } from './ProcessBar';
 import { fromDraft, ProfileEditor, sameDraft, toDraft, type ProfileDraft } from './ProfileEditor';
 import { Avatar, Button, Confirm, Dialog, errorText, RecommendationStars, Spinner, StatusBadge, Tabs, useToast } from './ui';
@@ -57,6 +58,7 @@ const FIELD_NAMES: Record<string, string> = {
   secondary_message_status: 'Final schedule',
   secondary_status: 'Final interview',
   selection_category: 'Selection list',
+  salary_status: 'Salary negotiation',
   final_decision: 'Final decision',
   joining_status: 'Joining',
   bucket_id: 'Moved bucket',
@@ -92,6 +94,11 @@ const VALUE_NAMES: Record<string, string> = {
   cant_attend: "Can't attend",
   absent: 'Absent',
   not_interested: 'Not interested (follow-up call)',
+};
+
+/** Where a field's values read differently from the same word elsewhere: "accepted" here is not the joining. */
+const FIELD_VALUE_NAMES: Record<string, Record<string, string>> = {
+  salary_status: { accepted: 'Accepted', turned_down: 'Turned down' },
 };
 
 /** "Absent: phone off" or "New date given: exam that day", empty when the interview was never missed. */
@@ -194,6 +201,8 @@ function DetailsTab({ c }: { c: Candidate }) {
               ['Final score', c.secondary_score !== null ? `${c.secondary_score}/10` : ''],
               ['Final interview remarks', c.secondary_feedback],
               ['Selection list', c.selection_category ? CATEGORY_LABELS[c.selection_category] : ''],
+              ['Salary negotiation', c.salary_status ? `${c.salary_status === 'accepted' ? 'Accepted' : 'Turned down'} on ${whenText(c.salary_call_date, c.salary_call_time)}${c.salary_by ? ` by ${c.salary_by}` : ''}` : ''],
+              ['Salary call remarks', c.salary_note],
               ['Selected on', c.final_decision === 'confirmed' ? whenText(c.decision_date, c.decision_time) : ''],
               ['Offered joining', c.final_decision === 'confirmed' ? whenText(c.joining_date, c.joining_time) : ''],
               ['Called for joining on', whenText(c.joining_call_date, c.joining_call_time)],
@@ -354,7 +363,7 @@ function HistoryTab({ c }: { c: Candidate }) {
       setMessages(messageRows);
       setSessions(sessionRows);
     });
-  }, [c.id, c.updated_at, c.screening_status, c.call_status, c.message_status, c.primary_status, c.secondary_status, c.final_decision, c.joining_status]);
+  }, [c.id, c.updated_at, c.screening_status, c.call_status, c.message_status, c.primary_status, c.secondary_status, c.salary_status, c.final_decision, c.joining_status]);
   if (!events) return <Spinner />;
   return (
     <div className="space-y-4">
@@ -371,8 +380,8 @@ function HistoryTab({ c }: { c: Candidate }) {
             ) : (
               <p>
                 <span className="font-medium">{FIELD_NAMES[event.field] ?? event.field}</span>
-                {event.to_value && !LABEL_ONLY.has(event.field) && <>: {VALUE_NAMES[event.to_value] ?? event.to_value}</>}
-                {event.to_value === '' && event.field.endsWith('_attendance') && <>: cleared</>}
+                {event.to_value && !LABEL_ONLY.has(event.field) && <>: {FIELD_VALUE_NAMES[event.field]?.[event.to_value] ?? VALUE_NAMES[event.to_value] ?? event.to_value}</>}
+                {event.to_value === '' && (event.field.endsWith('_attendance') || event.field === 'salary_status') && <>: cleared</>}
               </p>
             )}
             <p className="text-xs text-ink-muted">{dateTime(event.created_at)}{event.actor_name ? ` · ${event.actor_name}` : ''}</p>
@@ -416,6 +425,7 @@ type StepModal =
   | { kind: 'schedule'; stage: 'primary' | 'secondary' }
   | { kind: 'result'; stage: 'primary' | 'secondary'; result: 'selected' | 'rejected' }
   | { kind: 'decision'; decision: 'confirmed' | 'rejected' }
+  | { kind: 'salary' }
   | { kind: 'review'; stage: 'primary' | 'secondary' }
   | { kind: 'marks'; stage: 'primary' | 'secondary' }
   | { kind: 'joining' }
@@ -540,8 +550,18 @@ function NextStep({ c, open }: { c: Candidate; open: (modal: StepModal) => void 
   } else if (c.final_decision === 'rejected') {
     tone = 'bad';
     icon = Lock;
-    title = 'Rejected. Process locked.';
-    body = <>Rejected on <strong className="tabular">{whenText(c.decision_date, c.decision_time)}</strong> · Informed on <strong className="tabular">{whenText(c.informed_date, c.informed_time)}</strong></>;
+    if (c.salary_status === 'turned_down') {
+      title = 'Turned down the salary. Rejected, process locked.';
+      body = (
+        <>
+          Salary call on <strong className="tabular">{whenText(c.salary_call_date, c.salary_call_time)}</strong>{c.salary_by ? ` by ${c.salary_by}` : ''}.
+          {c.salary_note && <span className="mt-1 block whitespace-pre-wrap">Remarks: <strong className="font-medium">{c.salary_note}</strong></span>}
+        </>
+      );
+    } else {
+      title = 'Rejected. Process locked.';
+      body = <>Rejected on <strong className="tabular">{whenText(c.decision_date, c.decision_time)}</strong> · Informed on <strong className="tabular">{whenText(c.informed_date, c.informed_time)}</strong></>;
+    }
   } else if (c.screening_status === 'rejected') {
     tone = 'bad';
     icon = X;
@@ -645,19 +665,40 @@ function NextStep({ c, open }: { c: Candidate; open: (modal: StepModal) => void 
         {reject(() => open({ kind: 'decision', decision: 'rejected' }))}
       </>
     );
+  } else if (c.salary_status !== 'accepted') {
+    // Merit list: the salary is agreed on a call before any letter goes out.
+    icon = HandCoins;
+    title = 'Final decision: salary negotiation';
+    body = (
+      <>
+        On the merit list. Call the candidate about the salary. Accepted: the confirmation letter comes next. Turned down: the candidate is rejected.
+        {c.expected_salary && <span className="mt-1 block">Expected salary on the CV: <strong className="font-medium tabular">{c.expected_salary}</strong></span>}
+        {c.secondary_feedback && <span className="mt-1 block whitespace-pre-wrap">Remarks: <strong className="font-medium">{c.secondary_feedback}</strong></span>}
+      </>
+    );
+    tip = 'Salary negotiation: call the candidate and record what they said. Accepted saves the agreed salary and opens Send confirmation letter. Turned down rejects the candidate and locks the process; only an admin can unlock it. Reject and Move to Waiting work as before.';
+    actions = (
+      <>
+        <Button variant="primary" icon={HandCoins} onClick={() => open({ kind: 'salary' })}>Salary negotiation</Button>
+        {reject(() => open({ kind: 'decision', decision: 'rejected' }))}
+        <Button onClick={() => run(setCategory(c, 'waiting'), `${c.full_name} moved to Waiting.`)}>Move to Waiting</Button>
+      </>
+    );
   } else {
     icon = FileText;
     title = 'Final decision';
     body = (
       <>
-        On the merit list. Send the confirmation letter, or reject. Either one locks the process.
+        Salary accepted{c.offered_salary !== null ? <>: <strong className="tabular">{money(c.offered_salary)}</strong></> : ''} on <strong className="tabular">{whenText(c.salary_call_date, c.salary_call_time)}</strong>. Send the confirmation letter, or reject. Either one locks the process.
+        {c.salary_note && <span className="mt-1 block whitespace-pre-wrap">Salary call: <strong className="font-medium">{c.salary_note}</strong></span>}
         {c.secondary_feedback && <span className="mt-1 block whitespace-pre-wrap">Remarks: <strong className="font-medium">{c.secondary_feedback}</strong></span>}
       </>
     );
-    tip = 'Send confirmation letter is the final acceptance: it asks when they were selected and when they join. Reject is the final rejection: it asks when it was decided and when they were told. Either one locks the process; only an admin can unlock it.';
+    tip = 'Send confirmation letter is the final acceptance: it asks when they were selected and when they join. Reject is the final rejection: it asks when it was decided and when they were told. Either one locks the process; only an admin can unlock it. Change salary call corrects what was agreed.';
     actions = (
       <>
         <Button variant="primary" icon={FileText} onClick={() => open({ kind: 'decision', decision: 'confirmed' })}>Send confirmation letter</Button>
+        <Button icon={HandCoins} onClick={() => open({ kind: 'salary' })}>Change salary call</Button>
         {reject(() => open({ kind: 'decision', decision: 'rejected' }))}
         <Button onClick={() => run(setCategory(c, 'waiting'), `${c.full_name} moved to Waiting.`)}>Move to Waiting</Button>
       </>
@@ -937,6 +978,7 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
       {modal?.kind === 'schedule' && <ScheduleDialog candidates={[c]} stage={modal.stage} onClose={closeModal} />}
       {modal?.kind === 'result' && <InterviewResultDialog candidate={c} stage={modal.stage} result={modal.result} onClose={closeModal} />}
       {modal?.kind === 'decision' && <DecisionDialog candidate={c} decision={modal.decision} onClose={closeModal} />}
+      {modal?.kind === 'salary' && <SalaryDialog candidate={c} onClose={closeModal} />}
       {modal?.kind === 'review' && <ReviewLinkDialog candidate={c} stage={modal.stage} onClose={closeModal} />}
       {modal?.kind === 'marks' && <InterviewMarksDialog candidate={c} stage={modal.stage} onClose={closeModal} />}
       {modal?.kind === 'joining' && <JoiningDialog candidate={c} onClose={closeModal} />}
@@ -954,7 +996,7 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
           onCancel={closeModal}
           onConfirm={async () => {
             try {
-              await updateCandidate(c.id, unlockDecision());
+              await updateCandidate(c.id, unlockDecision(c));
               toast('Process unlocked.');
             } catch (error) {
               toast(errorText(error), 'bad');

@@ -62,6 +62,7 @@ const TRACKED_FIELDS = [
   'primary_reschedules',
   'secondary_attendance',
   'secondary_reschedules',
+  'salary_status',
 ];
 
 const CANDIDATE_DEFAULTS: Partial<Candidate> = {
@@ -150,6 +151,11 @@ const CANDIDATE_DEFAULTS: Partial<Candidate> = {
   secondary_attendance_note: '',
   secondary_reschedules: 0,
   selection_category: null,
+  salary_status: '',
+  salary_call_date: null,
+  salary_call_time: '',
+  salary_note: '',
+  salary_by: '',
   final_decision: null,
   decision_date: null,
   decision_time: '',
@@ -198,6 +204,14 @@ function checkPipeline(row: Row) {
   }
   if (row.joining_confirmed_date && (row.final_decision !== 'confirmed' || !row.joining_call_date || row.joining_confirmed_date < row.joining_call_date)) {
     throw new BackendError('A confirmed joining day needs the joining call, and cannot come before it.');
+  }
+  // Mirrors salary_values in schema.sql.
+  const salary = row.salary_status ?? '';
+  if (!['', 'accepted', 'turned_down'].includes(salary)
+    || (salary !== '' && !row.salary_call_date)
+    || (salary === 'accepted' && !['selected', 'rejected'].includes(row.secondary_status))
+    || (salary === 'turned_down' && row.final_decision !== 'rejected')) {
+    throw new BackendError('A salary call is for someone who passed the final interview, and turning it down rejects them.');
   }
   // Mirrors the attendance checks in schema.sql.
   for (const round of ['primary', 'secondary']) {

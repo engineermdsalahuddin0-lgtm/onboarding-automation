@@ -911,7 +911,7 @@ async function main() {
   await page.getByRole('tab', { name: /^All/ }).click();
 
   // --- Download from a bucket
-  const [bucketFile] = await Promise.all([page.waitForEvent('download'), page.getByRole('main').getByRole('button', { name: 'Download' }).click()]);
+  const [bucketFile] = await Promise.all([page.waitForEvent('download'), page.getByRole('main').getByRole('button', { name: 'Download', exact: true }).click()]);
   check('Bucket table downloads as Excel', (await bucketFile.suggestedFilename()).endsWith('.xlsx'));
 
   // --- Dashboard: everyone selected at CV review, in one card
@@ -942,6 +942,22 @@ async function main() {
     await opened.waitFor();
     return opened;
   };
+  // The salary is agreed on a call before the letter: the dialog asks what the candidate said.
+  const salaryCall = async (card, name, outcome) => {
+    await card.getByRole('button', { name: 'Salary negotiation', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: `Salary negotiation: ${name}` });
+    await dialog.waitFor();
+    check('The salary call cannot be saved before choosing what the candidate said', await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled());
+    await dialog.getByRole('radio', { name: outcome }).click();
+    if (outcome === 'Accepted') {
+      await dialog.getByLabel('Agreed monthly salary (BDT)').fill('38000');
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    } else {
+      await dialog.getByLabel('Remarks (optional)').fill('Asked for 50,000; budget is 38,000');
+      await dialog.getByRole('button', { name: 'Save and reject' }).click();
+    }
+    await dialog.waitFor({ state: 'detached' });
+  };
   check('Merit candidates are listed first', (await page.locator('tbody tr').last().innerText()).includes('Liton Das'));
   check('The list holds no inline status controls', await page.locator('tbody select, tbody input').count() === 0);
 
@@ -952,6 +968,10 @@ async function main() {
   await liton.waitFor({ state: 'detached' });
 
   const rahim = await openCard('Rahim Uddin');
+  check('A merit candidate has the salary call before any letter', await rahim.getByRole('button', { name: 'Send confirmation letter' }).count() === 0);
+  await salaryCall(rahim, 'Rahim Uddin', 'Accepted');
+  await rahim.getByText(/Salary accepted/).waitFor();
+  check('An accepted salary opens the letter', await rahim.getByRole('button', { name: 'Send confirmation letter' }).count() === 1);
   await rahim.getByRole('button', { name: 'Send confirmation letter' }).click();
   const letter = page.getByRole('dialog', { name: /Send confirmation letter to Rahim/ });
   await letter.getByRole('button', { name: 'Save and lock' }).click();
@@ -991,7 +1011,17 @@ async function main() {
   const liton2 = await openCard('Liton Das');
   await liton2.getByRole('button', { name: 'Move to Merit' }).click();
   await page.getByText('Liton Das moved to Merit.').waitFor();
-  check('Moved to Merit, the letter can be sent', await liton2.getByRole('button', { name: 'Send confirmation letter' }).count() === 1);
+  check('Moved to Merit, the salary call comes next', await liton2.getByRole('button', { name: 'Salary negotiation', exact: true }).count() === 1);
+  await salaryCall(liton2, 'Liton Das', 'Turned down');
+  await liton2.getByText('Turned down the salary. Rejected, process locked.').waitFor();
+  check('Turning the salary down rejects and locks', await liton2.getByRole('button', { name: 'Salary negotiation', exact: true }).count() === 0);
+  await shot('09e-salary-turned-down');
+  await liton2.getByRole('button', { name: 'Unlock (admin)' }).click();
+  const unlockSalary = page.getByRole('dialog', { name: 'Unlock Liton Das?' });
+  await unlockSalary.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await unlockSalary.waitFor({ state: 'detached' });
+  await liton2.getByRole('button', { name: 'Salary negotiation', exact: true }).waitFor();
+  check('Unlocking a salary turned down reopens the salary call', true);
   await liton2.getByRole('button', { name: 'Reject', exact: true }).click();
   const rejection = page.getByRole('dialog', { name: 'Reject Liton Das' });
   check('A rejection takes two dates and times too', await rejection.getByLabel('Rejected on: time').count() === 1 && await rejection.getByLabel('Candidate informed on: time').count() === 1);
@@ -1028,6 +1058,7 @@ async function main() {
   check('CSV carries the candidate data', csvText.includes('Rupa Akter') && csvText.includes('1995269261012'));
 
   const rupa = await openCard('Rupa Akter');
+  await salaryCall(rupa, 'Rupa Akter', 'Accepted');
   await rupa.getByRole('button', { name: 'Send confirmation letter' }).click();
   const rupaLetter = page.getByRole('dialog', { name: /Send confirmation letter to Rupa/ });
   await rupaLetter.getByLabel('Selected on: day').fill('2026-09-01');
