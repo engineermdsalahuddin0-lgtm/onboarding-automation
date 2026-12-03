@@ -411,6 +411,8 @@ async function main() {
   // Undo works against the real constraints too
   await step('Undo final result').click();
   await card.getByText('Final scheduled', { exact: true }).first().waitFor();
+  await step('Save').click();
+  await card.getByText(/^Not saved yet:/).first().waitFor({ state: 'detached' });
   await card.getByRole('tab', { name: 'History' }).click();
   await card.getByText('Final interview', { exact: false }).first().waitFor();
   await card.getByRole('tab', { name: 'Original CV' }).click();

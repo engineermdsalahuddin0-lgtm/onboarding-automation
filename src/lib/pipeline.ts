@@ -1,4 +1,4 @@
-import type { Attendance, Candidate, CallStatus, CvBucket, EditStep, InterviewerScore, InterviewStatus, JoiningStatus, SelectionCategory } from '../types';
+import type { Attendance, Candidate, CallStatus, CvBucket, EditStep, InterviewerScore, InterviewStatus, JoiningStatus, RedoStep, SelectionCategory } from '../types';
 import { dayMonth, time12 } from './format';
 
 export type Tone = 'neutral' | 'info' | 'progress' | 'warning' | 'good' | 'bad';
@@ -608,6 +608,53 @@ export function stepBack(c: PipelineFields): { label: string; patch: Partial<Can
   if (c.call_status !== 'pending') return { label: 'Undo call result', patch: { ...CLEAR_CALL } };
   if (c.screening_status !== 'new') return { label: 'Back to new CV', patch: resetScreening() };
   return null;
+}
+
+/** How many undone steps are kept for Redo. */
+const REDO_LIMIT = 10;
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+type RedoFields = Partial<Candidate>;
+
+/**
+ * Takes a step back and keeps what it clears, so Redo can put it back. Older undone steps stay stacked
+ * only while they can still be redone; once something else moved the candidate, they are dropped.
+ */
+export function undoWithRedo(c: RedoFields, back: { label: string; patch: Partial<Candidate> }, opts: { by?: string; now?: string } = {}): Partial<Candidate> {
+  const row = c as Record<string, unknown>;
+  const patch = back.patch as Record<string, unknown>;
+  const before: Record<string, unknown> = {};
+  const after: Record<string, unknown> = {};
+  for (const key of Object.keys(patch)) {
+    if (row[key] === undefined || sameValue(row[key], patch[key])) continue;
+    before[key] = row[key];
+    after[key] = patch[key];
+  }
+  if (Object.keys(before).length === 0) return back.patch;
+  const kept = redoStep(c) ? c.redo_steps ?? [] : [];
+  const step: RedoStep = { label: back.label, before, after, by: opts.by ?? '', at: opts.now ?? new Date().toISOString() };
+  return { ...back.patch, redo_steps: [...kept, step].slice(-REDO_LIMIT) };
+}
+
+/** "Undo final schedule" becomes "Redo final schedule". */
+function redoLabel(undoLabel: string): string {
+  if (undoLabel.startsWith('Undo ')) return `Redo ${undoLabel.slice(5)}`;
+  if (undoLabel === 'Back to new CV') return 'Redo CV review';
+  return `Redo: ${undoLabel}`;
+}
+
+/**
+ * Puts back the latest step taken back with Undo. Null when there is none, the process is locked, or
+ * the candidate has moved since (a new result or schedule was entered): then there is nothing to put back.
+ */
+export function redoStep(c: RedoFields): { label: string; patch: Partial<Candidate> } | null {
+  const steps = c.redo_steps ?? [];
+  const last = steps[steps.length - 1];
+  if (!last || c.final_decision != null) return null;
+  const row = c as Record<string, unknown>;
+  if (!Object.entries(last.after).every(([key, value]) => sameValue(row[key], value))) return null;
+  return { label: redoLabel(last.label), patch: { ...last.before, redo_steps: steps.slice(0, -1) } };
 }
 
 // What may be done next, used for bulk actions.

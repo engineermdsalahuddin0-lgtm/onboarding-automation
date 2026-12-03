@@ -45,6 +45,8 @@ import {
   shortlist,
   stageOf,
   stepBack,
+  redoStep,
+  undoWithRedo,
   unlockDecision,
   type StageFilter,
 } from '../src/lib/pipeline';
@@ -219,6 +221,42 @@ describe('pipeline', () => {
     const promoted = { ...waiting, ...setCategory(waiting, 'merit') };
     expect(promoted.selection_category).toBe('merit');
     expect(valid({ ...promoted, joining_status: 'offer_sent' })).toBe(true);
+  });
+
+  it('puts back every undone step with Redo, newest first, exactly as it was', () => {
+    const start = { ...fullySelected(), secondary_panel: [{ name: 'Nafis', score: 8, referred: true }], secondary_score: 8, redo_steps: [] } as Candidate;
+    let c = start;
+    for (const label of ['Undo final result', 'Undo final schedule', 'Undo primary result']) {
+      const back = stepBack(c)!;
+      expect(back.label).toBe(label);
+      c = { ...c, ...undoWithRedo(c, back, { by: 'HR', now: '2026-12-03T10:00:00Z' }) };
+      expect(valid(c)).toBe(true);
+    }
+    expect(c.redo_steps).toHaveLength(3);
+    expect(c.redo_steps[2]).toMatchObject({ label: 'Undo primary result', by: 'HR', after: { primary_status: 'scheduled' } });
+    const labels: string[] = [];
+    for (let redo = redoStep(c); redo; redo = redoStep(c)) {
+      labels.push(redo.label);
+      c = { ...c, ...redo.patch };
+      expect(valid(c)).toBe(true);
+    }
+    expect(labels).toEqual(['Redo primary result', 'Redo final schedule', 'Redo final result']);
+    expect(c).toMatchObject(start);
+  });
+
+  it('offers no Redo once the candidate has moved on since the undo', () => {
+    const scheduled = { ...fullySelected(), ...setSecondary('scheduled'), redo_steps: [] } as Candidate;
+    const undone = { ...scheduled, ...undoWithRedo(scheduled, stepBack(scheduled)!) };
+    expect(redoStep(undone)?.label).toBe('Redo final schedule');
+    expect(redoStep(undone)?.patch).toMatchObject({ secondary_status: 'scheduled', secondary_date: '2026-11-12', secondary_time: '15:00', redo_steps: [] });
+    // A new schedule was entered instead: the old one is not put back over it, and the next undo starts afresh.
+    const rescheduled = { ...undone, ...scheduleFinal({ date: '2026-11-20', time: '10:00' }) };
+    expect(redoStep(rescheduled)).toBeNull();
+    expect(undoWithRedo(rescheduled, stepBack(rescheduled)!).redo_steps).toHaveLength(1);
+    // A locked process has nothing to redo.
+    expect(redoStep({ ...undone, final_decision: 'rejected' })).toBeNull();
+    // Older rows without the column simply have nothing to redo.
+    expect(redoStep(fresh())).toBeNull();
   });
 
   it('removes the list when the final result is undone', () => {

@@ -120,6 +120,7 @@ const BASE: Omit<Candidate, 'id' | 'bucket_id' | 'full_name' | 'phone' | 'email'
   salary_call_time: '',
   salary_note: '',
   salary_by: '',
+  redo_steps: [],
   final_decision: null,
   decision_date: null,
   decision_time: '',

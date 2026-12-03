@@ -829,6 +829,14 @@ async function main() {
   await button('Undo final result').click();
   await stage('Final scheduled');
   check('A wrong result can be undone', true);
+  check('Undo waits for Save, and holds the next step until then', await card.getByText(/^Not saved yet: Undo final result\./).count() === 2 && await button('Select').count() === 0);
+  check('Redo is offered for the undone step', await button('Redo final result').count() === 1);
+  await card.getByRole('button', { name: 'Close', exact: true }).click();
+  const closeUnsaved = page.getByRole('dialog', { name: 'Close without saving?' });
+  check('Closing with an unsaved Undo asks first', await closeUnsaved.isVisible());
+  await closeUnsaved.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await button('Save').click();
+  await card.getByText(/^Not saved yet:/).first().waitFor({ state: 'detached' });
   await button('Select').click();
   const final2 = page.getByRole('dialog', { name: /Final interview: select Rupa/ });
   check('Scores are kept when a result is undone', (await final2.getByLabel(/^Interviewer 2\b/).inputValue()) === 'Interviewer Three');
@@ -884,9 +892,14 @@ async function main() {
   await farhanaCard.getByText('Candidate rejected on the call').waitFor();
   check('The rejection shows its day and time', await farhanaCard.getByRole('list', { name: 'Process' }).getByText('Rejected 3 Nov, 12:15 PM').count() === 1);
   await farhanaCard.getByRole('button', { name: 'Undo call result' }).click();
-  await farhanaCard.getByRole('button', { name: 'Candidate rejected' }).waitFor();
+  await farhanaCard.getByText('Call the candidate', { exact: true }).first().waitFor();
   check('A rejection recorded by mistake can be undone', true);
   await farhanaCard.getByRole('button', { name: 'Save and close' }).click();
+  await farhanaCard.waitFor({ state: 'detached' });
+  await farhana.getByRole('cell').last().click();
+  await farhanaCard.getByRole('button', { name: 'Candidate rejected' }).waitFor();
+  check('Save and close saves the Undo', true);
+  await farhanaCard.getByRole('button', { name: 'Close', exact: true }).click();
   await farhanaCard.waitFor({ state: 'detached' });
 
   // --- Rejecting a new CV straight from its row, with the reason

@@ -20,6 +20,7 @@ import {
   MessageSquareHeart,
   Pencil,
   PhoneCall,
+  Redo2,
   Star,
   Timer,
   Trash2,
@@ -33,7 +34,7 @@ import { useNavigate } from 'react-router-dom';
 import { isFilled } from '../lib/assessment';
 import { backend } from '../lib/backend';
 import { classNames, dateMedium, dateTime, duration, money, whenText } from '../lib/format';
-import { attendanceOf, canGiveNewDate, CATEGORY_LABELS, correctableSteps, EDIT_STEP_LABELS, isLocked, JOINING, openReviewStage, reschedulesOf, scheduledRound, setCategory, shortlist, stageOf, stepBack, unlockDecision } from '../lib/pipeline';
+import { attendanceOf, canGiveNewDate, CATEGORY_LABELS, correctableSteps, EDIT_STEP_LABELS, isLocked, JOINING, openReviewStage, redoStep, reschedulesOf, scheduledRound, setCategory, shortlist, stageOf, stepBack, undoWithRedo, unlockDecision } from '../lib/pipeline';
 import { usePresence } from '../lib/presence';
 import { useFileUrls, useReviewTimer, useStore } from '../lib/store';
 import { handlerNames, personName, processTeam } from '../lib/team';
@@ -446,13 +447,23 @@ const PANEL: Record<PanelTone, string> = {
 };
 
 /** What this step asks of HR: one panel, only the choices that make sense right now. */
-function NextStep({ c, open }: { c: Candidate; open: (modal: StepModal) => void }) {
+function NextStep({ c, open, staged, onStage }: {
+  c: Candidate;
+  open: (modal: StepModal) => void;
+  /** Undo and Redo clicked but not saved yet, in order. The card shows the candidate as they would be. */
+  staged: string[];
+  onStage: (label: string, patch: Partial<Candidate>) => void;
+}) {
   const { canWrite, canScreen, canProcess, isAdmin, team, user, buckets, assessments, updateCandidate } = useStore();
   const toast = useToast();
   const navigate = useNavigate();
   // Undoing a step is for whoever does that step: the screening desk for the CV review, the process team after it.
   const back = stepBack(c);
   const previous = back && ('screening_status' in back.patch ? canScreen : canProcess) ? back : null;
+  // An Undo clicked by mistake is put back with Redo, by the same desk, while nothing else has moved since.
+  const forward = redoStep(c);
+  const redo = forward && ('screening_status' in forward.patch ? canScreen : canProcess) ? forward : null;
+  const actor = user?.full_name || user?.email || '';
   // A new CV is the screening desk's to decide; every step after the handover is the process team's.
   const mine = c.screening_status === 'new' ? canScreen : canProcess;
   const handOver = () => {
@@ -709,7 +720,9 @@ function NextStep({ c, open }: { c: Candidate; open: (modal: StepModal) => void 
   // The feedback link can be shared before or after the interview, while the candidate is still at that step.
   const feedbackStage = canProcess ? openReviewStage(c) : null;
   // The locked panel's letter button is for everyone; elsewhere the buttons are for whoever does the step.
-  const showActions = Boolean(actions) && canWrite && (mine || c.final_decision === 'confirmed');
+  // An unsaved Undo or Redo is saved or cancelled first: no new step is recorded on top of it.
+  const pending = staged.length > 0;
+  const showActions = Boolean(actions) && canWrite && (mine || c.final_decision === 'confirmed') && !pending;
   const waitingFor = canWrite && !mine && actions && c.screening_status !== 'new' && c.final_decision === null ? handlerNames(c, team) : '';
   // An interview is coming up or being held: the panel's questions are one click away.
   const interviewing = c.final_decision === null && (
@@ -732,17 +745,22 @@ function NextStep({ c, open }: { c: Candidate; open: (modal: StepModal) => void 
           <div className="flex items-center gap-1 text-sm font-semibold"><p>{title}</p>{tip && <HelpTip label={`What the buttons do: ${title}`}>{tip}</HelpTip>}</div>
           {body && <p className="text-sm text-ink-soft">{body}</p>}
           {waitingFor && <p className="mt-0.5 text-xs font-medium text-ink-soft">With {waitingFor}. You are told when they finish this step.</p>}
+          {pending && (
+            <p role="status" className="mt-1 rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-950">
+              Not saved yet: {staged.join(', then ')}. Press Save (or Save and close) to keep it, or Cancel to leave the candidate as they were. The next step opens once it is saved.
+            </p>
+          )}
         </div>
         {showActions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {canWrite && (previous || feedbackStage || interviewing || marksStage || correctable || (isLocked(c) && isAdmin)) && (
+      {canWrite && (previous || redo || (!pending && (feedbackStage || interviewing || marksStage || correctable || (isLocked(c) && isAdmin)))) && (
         <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-black/5 pt-1.5">
-          {marksStage && (
+          {!pending && marksStage && (
             <Button size="sm" variant="ghost" icon={ClipboardPen} onClick={() => open({ kind: 'marks', stage: marksStage })}>
               {marksStage === 'primary' ? 'Primary' : 'Final'} interview marks{marked > 0 ? ` (${marked} form${marked === 1 ? '' : 's'})` : ''}
             </Button>
           )}
-          {interviewing && (
+          {!pending && interviewing && (
             <Button size="sm" variant="ghost" icon={FileQuestion} onClick={() => navigate(`/questions?kind=interview&designation=${encodeURIComponent(designation)}`)}>
               Interview questions
             </Button>
@@ -752,19 +770,30 @@ function NextStep({ c, open }: { c: Candidate; open: (modal: StepModal) => void 
               size="sm"
               variant="ghost"
               icon={Undo2}
-              title="Corrects a mistake: clears this result and everything after it"
-              onClick={() => run(previous.patch, `Moved back: ${previous.label}.`)}
+              title="Corrects a mistake: clears this result and everything after it. Saved only with Save and close"
+              onClick={() => onStage(previous.label, undoWithRedo(c, previous, { by: actor }))}
             >
               {previous.label}
             </Button>
           )}
-          {feedbackStage && <Button size="sm" variant="ghost" icon={MessageSquareHeart} onClick={() => open({ kind: 'review', stage: feedbackStage })}>Ask for feedback</Button>}
-          {correctable && (
+          {redo && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={Redo2}
+              title="Puts back what the last Undo cleared: the dates, scores and result as they were. Saved only with Save and close"
+              onClick={() => onStage(redo.label, redo.patch)}
+            >
+              {redo.label}
+            </Button>
+          )}
+          {!pending && feedbackStage && <Button size="sm" variant="ghost" icon={MessageSquareHeart} onClick={() => open({ kind: 'review', stage: feedbackStage })}>Ask for feedback</Button>}
+          {!pending && correctable && (
             <Button size="sm" variant="ghost" icon={FilePen} title="A date, score or note was entered wrongly: ask an admin to let you correct it" onClick={() => open({ kind: 'requestCorrection' })}>
               Ask to correct a step
             </Button>
           )}
-          {isLocked(c) && isAdmin && <Button size="sm" variant="ghost" icon={LockOpen} className="ml-auto" onClick={() => open({ kind: 'unlock' })}>Unlock (admin)</Button>}
+          {!pending && isLocked(c) && isAdmin && <Button size="sm" variant="ghost" icon={LockOpen} className="ml-auto" onClick={() => open({ kind: 'unlock' })}>Unlock (admin)</Button>}
         </div>
       )}
     </div>
@@ -784,13 +813,18 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
   const [savingProfile, setSavingProfile] = useState(false);
   const [discard, setDiscard] = useState<'close' | 'cancel' | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // Undo and Redo wait here until Save and close; closing without saving leaves the candidate as they were.
+  const [staged, setStaged] = useState<{ labels: string[]; patch: Partial<Candidate> } | null>(null);
+  const [savingStep, setSavingStep] = useState(false);
   const photoInput = useRef<HTMLInputElement>(null);
-  const c = candidates.find((candidate) => candidate.id === candidateId);
+  const saved = candidates.find((candidate) => candidate.id === candidateId);
+  // What the card shows: the candidate as saved, with any unsaved Undo or Redo applied.
+  const c = saved && staged ? ({ ...saved, ...staged.patch } as Candidate) : saved;
   const urls = useFileUrls([c?.photo_path]);
   // CV review is one step: timed from opening the CV until it is selected, rejected or closed.
   // Once the CV is decided, opening the card again for later steps is not reviewing it.
   // Only the screening desk reviews CVs, so only its time counts.
-  const reviewing = Boolean(c) && canScreen && c?.screening_status === 'new';
+  const reviewing = Boolean(saved) && canScreen && saved?.screening_status === 'new';
   const elapsed = useReviewTimer(candidateId, reviewing);
   const { startTour } = useGuide();
   // Someone else with this card open: worth knowing before two people record the same call.
@@ -798,13 +832,35 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
     .filter((person) => person.user_id !== user?.id && person.tabs.some((t) => t.candidate_id === candidateId))
     .map((person) => personName(team.find((p) => p.id === person.user_id)));
 
-  if (!c) return null;
+  if (!c || !saved) return null;
   const bucket = buckets.find((b) => b.id === c.bucket_id);
   const stage = stageOf(c);
   const closeModal = () => setModal(null);
   // Each step saves as soon as its own dialog does; this says so, and what the candidate's state is now.
   const savedAt = lastSave?.id === c.id && lastSave.at >= openedAt ? lastSave.at : null;
-  const saveAndClose = () => {
+  // Undo after Undo adds up; a Redo that puts everything back as saved leaves nothing to save.
+  const stageStep = (label: string, patch: Partial<Candidate>) => {
+    const next = { ...(staged?.patch ?? {}), ...patch };
+    const unchanged = Object.entries(next).every(([key, value]) => JSON.stringify(saved[key as keyof Candidate] ?? null) === JSON.stringify(value ?? null));
+    setStaged(unchanged ? null : { labels: [...(staged?.labels ?? []), label], patch: next });
+  };
+  // Writes an unsaved Undo or Redo. False when the database refused it; it then stays unsaved on the card.
+  const saveStaged = async () => {
+    if (!staged) return true;
+    setSavingStep(true);
+    try {
+      await updateCandidate(saved.id, staged.patch);
+      setStaged(null);
+      return true;
+    } catch (error) {
+      toast(errorText(error), 'bad');
+      return false;
+    } finally {
+      setSavingStep(false);
+    }
+  };
+  const saveAndClose = async () => {
+    if (!(await saveStaged())) return;
     toast(`${c.full_name}: saved. Now at ${stage.label}.`);
     onClose();
   };
@@ -820,8 +876,8 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
     setDraft(null);
     setBaseline(null);
   };
-  // Closing with unsaved profile changes asks first, so typing is never lost to a stray Esc.
-  const requestClose = () => (dirty ? setDiscard('close') : onClose());
+  // Closing with unsaved profile changes, or an unsaved Undo or Redo, asks first.
+  const requestClose = () => (dirty || staged ? setDiscard('close') : onClose());
   const cancelEditing = () => (dirty ? setDiscard('cancel') : stopEditing());
 
   async function saveProfile(event: FormEvent) {
@@ -856,7 +912,7 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
       title={c.full_name}
       description={`${bucket?.designation ?? ''}${c.source ? ` · ${c.source}` : ''} · Received ${dateMedium(c.received_at)}`}
       onClose={requestClose}
-      holdOpen={editing}
+      holdOpen={editing || staged !== null}
       width="max-w-5xl"
       footer={editing ? (
         <>
@@ -869,7 +925,12 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
       ) : (
         <>
           <div className="mr-auto min-w-0 text-xs text-ink-soft">
-            {savedAt !== null && (
+            {staged && (
+              <p role="status" className="mb-0.5 font-semibold text-amber-900">
+                Not saved yet: {staged.labels.join(', then ')}. Save keeps it.
+              </p>
+            )}
+            {!staged && savedAt !== null && (
               <p role="status" className="mb-0.5 flex items-center gap-1.5 font-semibold text-brand-700">
                 <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
                 Saved {dateTime(new Date(savedAt))}. Now at {stage.label}.
@@ -885,7 +946,13 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
             )}
           </div>
           {isAdmin && <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setConfirmingDelete(true)}>Delete candidate</Button>}
-          {canWrite && <Button data-tour="card-save" variant="primary" icon={Check} onClick={saveAndClose}>Save and close</Button>}
+          {staged && (
+            <>
+              <Button disabled={savingStep} onClick={() => setStaged(null)}>Cancel</Button>
+              <Button icon={Check} loading={savingStep} onClick={() => void saveStaged().then((ok) => ok && toast(`${c.full_name}: saved. Now at ${stage.label}.`))}>Save</Button>
+            </>
+          )}
+          {canWrite && <Button data-tour="card-save" variant="primary" icon={Check} loading={savingStep} onClick={() => void saveAndClose()}>Save and close</Button>}
         </>
       )}
     >
@@ -933,7 +1000,7 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
             )}
           </p>
         )}
-        <div data-tour="card-next" className="mt-2"><NextStep c={c} open={setModal} /></div>
+        <div data-tour="card-next" className="mt-2"><NextStep c={c} open={setModal} staged={staged?.labels ?? []} onStage={stageStep} /></div>
         <CorrectionsStrip candidate={c} />
       </div>
 
@@ -1007,16 +1074,22 @@ export function CandidateCard({ candidateId, onClose }: { candidateId: string; o
       )}
       {discard && (
         <Confirm
-          title="Discard the profile changes?"
-          body="What you typed in the profile has not been saved."
-          confirmLabel="Discard changes"
+          title={discard === 'close' && staged ? 'Close without saving?' : 'Discard the profile changes?'}
+          body={[
+            discard === 'close' && staged ? `${staged.labels.join(', then ')} is not saved. The candidate stays as they were.` : '',
+            dirty ? 'What you typed in the profile has not been saved.' : '',
+          ].filter(Boolean).join(' ')}
+          confirmLabel={discard === 'close' && staged ? 'Close without saving' : 'Discard changes'}
           danger
           onCancel={() => setDiscard(null)}
           onConfirm={() => {
             const closing = discard === 'close';
             setDiscard(null);
             stopEditing();
-            if (closing) onClose();
+            if (closing) {
+              setStaged(null);
+              onClose();
+            }
           }}
         />
       )}

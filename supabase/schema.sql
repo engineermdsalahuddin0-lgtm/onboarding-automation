@@ -424,6 +424,8 @@ alter table public.candidates add column if not exists salary_call_date date;
 alter table public.candidates add column if not exists salary_call_time text not null default '';
 alter table public.candidates add column if not exists salary_note text not null default '';
 alter table public.candidates add column if not exists salary_by text not null default '';
+-- Undo keeps what it cleared, newest last, so Redo can put it back while nothing else has moved since.
+alter table public.candidates add column if not exists redo_steps jsonb not null default '[]';
 
 -- A panel's score is the average of its interviewers, so it can be a fraction.
 alter table public.candidates alter column primary_score type numeric(4, 1);
@@ -2303,4 +2305,4 @@ end;
 $$;
 
 -- Tells the API about new tables and columns at once, so the app does not report one as missing.
-notify pgrst, 'reload schema';
+notify pgrst, 'reload schema'; 

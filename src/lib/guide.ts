@@ -53,7 +53,7 @@ export const TOURS: Record<TourId, { title: string; steps: TourStep[] }> = {
       { target: 'card-next', title: 'Accept or reject here', body: 'This panel always shows the one thing to do next. Select (accept) moves the candidate forward; Reject stops the process and asks for the reason. After an interview, Select or Reject records the result and scores.' },
       { target: 'card-handler', title: 'Who handles this candidate', body: 'After the CV is selected it goes to a person on the process team, or to the whole team. Change gives it to someone else.' },
       { target: 'card-tabs', title: 'Everything about them', body: 'Full details, the original CV, all the text read from it, and History: every step, who did it and when.' },
-      { target: 'card-save', title: 'Saving', body: 'Each step saves as soon as you press Save in its window. Save and close just leaves the card.' },
+      { target: 'card-save', title: 'Saving', body: 'Each step saves as soon as you press Save in its window. Undo and Redo are saved only when you press Save or Save and close; Cancel, or closing without saving, leaves the candidate as they were.' },
     ],
   },
   upload: {

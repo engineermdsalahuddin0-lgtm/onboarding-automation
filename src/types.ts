@@ -427,8 +427,23 @@ export interface Candidate extends CandidateProfileFields {
   offer_sent_at: string | null;
   selected_at: string | null;
 
+  /** Steps taken back with Undo, newest last, so Redo can put each one back. */
+  redo_steps: RedoStep[];
+
   created_at: string;
   updated_at?: string;
+}
+
+/** One Undo, kept so it can be redone: the values it cleared, and what it left in their place. */
+export interface RedoStep {
+  /** The Undo button's words, such as "Undo final schedule". */
+  label: string;
+  /** The columns as they were before the Undo. Redo writes these back. */
+  before: Partial<Candidate>;
+  /** The same columns as the Undo left them. Redo is offered only while they still hold these values. */
+  after: Partial<Candidate>;
+  by: string;
+  at: string;
 }
 
 export interface CandidateEvent {
