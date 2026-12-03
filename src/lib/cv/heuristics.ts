@@ -17,6 +17,25 @@ export interface ParsedCv extends CandidateProfileFields {
   warnings: string[];
 }
 
+// What the database refuses to store and no reader needs: NUL, which a PDF gives for an icon or bullet its font
+// has no letter for, the other control codes apart from tab and line breaks, and half of a broken emoji pair.
+const UNSTORABLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** The text with those characters made spaces, so the words either side of one stay apart. */
+export function storableText(text: string): string {
+  return text.replace(UNSTORABLE, ' ');
+}
+
+/** The same for every piece of text inside a value, such as a whole read CV with its lists and sections. */
+export function storableValue<T>(value: T): T {
+  if (typeof value === 'string') return storableText(value) as T;
+  if (Array.isArray(value)) return value.map(storableValue) as T;
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [storableText(key), storableValue(item)])) as T;
+  }
+  return value;
+}
+
 export function emptyParsedCv(rawText = ''): ParsedCv {
   return {
     full_name: '',

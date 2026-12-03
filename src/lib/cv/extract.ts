@@ -1,3 +1,4 @@
+import { storableText } from './heuristics';
 import { blobToCanvas, type ImageCandidate } from './photo';
 
 // Reads the text and images out of a CV file, in the browser. Nothing here touches the network
@@ -465,6 +466,11 @@ export const MIME_BY_EXTENSION: Record<string, string> = {
 };
 
 export async function extractFile(file: File): Promise<ExtractedFile> {
+  const extracted = await extractByType(file);
+  return { ...extracted, text: storableText(extracted.text) };
+}
+
+async function extractByType(file: File): Promise<ExtractedFile> {
   switch (extensionOf(file.name)) {
     case 'pdf':
       return extractPdf(file);

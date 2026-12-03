@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findGutter, pagesToText } from '../src/lib/cv/extract';
-import { normalizeDate, parseCvText } from '../src/lib/cv/heuristics';
+import { normalizeDate, parseCvText, storableText, storableValue } from '../src/lib/cv/heuristics';
 
 const BDJOBS_STYLE = `MD. ABDUL KARIM
 House 12, Road 3, Mirpur-10, Dhaka
@@ -381,6 +381,35 @@ describe('normalizeDate', () => {
   });
 });
 
+// Some PDFs give NUL for an icon their font has no letter for, and the database refuses a candidate with one.
+describe('characters the database cannot store', () => {
+  it('turns NUL and other control codes into spaces, and keeps tabs, line breaks, Bangla and emoji', () => {
+    expect(storableText('Skills • \u0000 Excel\u0007 Word')).toBe('Skills •   Excel  Word');
+    expect(storableText('a\tb\nc\r\nরাফিক 👍')).toBe('a\tb\nc\r\nরাফিক 👍');
+    expect(storableText('broken \uD83D pair')).toBe('broken   pair');
+  });
+
+  it('cleans every piece of text in a read CV, its lists and section names included', () => {
+    const cv = storableValue({
+      full_name: 'Rafiq\u0000 Ahmed',
+      skills: ['Excel\u0000'],
+      education: [{ degree: 'B.Sc\u0000', year: '2014' }],
+      sections: { 'Skills\u0000': '\u0000 Excel' },
+      total_experience_years: 3,
+      date_of_birth: null,
+    });
+    expect(JSON.stringify(cv)).not.toContain('\\u0000');
+    expect(cv.total_experience_years).toBe(3);
+    expect(cv.date_of_birth).toBeNull();
+  });
+
+  it('reads a CV whose bullets came out as NUL once cleaned', () => {
+    const cv = parseCvText(storableText('Rafiq Ahmed\nMobile: 01711000001\nEmail: rafiq@example.com\nSKILLS\n• \u0000 MS Excel\n• \u0000 Tally'));
+    expect(cv.full_name).toBe('Rafiq Ahmed');
+    expect(cv.phone).toBe('01711000001');
+    expect(cv.raw_text).not.toContain('\u0000');
+  });
+});
 
 // Patterns found in a batch of real CVs that the reader missed (names, details and places below are made up).
 describe('layouts that used to lose the name, email or education', () => {

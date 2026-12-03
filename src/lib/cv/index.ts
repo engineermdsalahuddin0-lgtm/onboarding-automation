@@ -1,7 +1,7 @@
 import { backend } from '../backend';
 import { explainNewVersionError } from '../newVersion';
 import { extensionOf, extractFile, ocrPages, type ExtractedFile } from './extract';
-import { canonicalIndustry, emptyParsedCv, normalizeDate, parseCvText, type ParsedCv } from './heuristics';
+import { canonicalIndustry, emptyParsedCv, normalizeDate, parseCvText, storableValue, type ParsedCv } from './heuristics';
 import { canvasToJpeg, cropFraction, findPhotoOnPage, pickBestPhoto } from './photo';
 
 export type { ParsedCv } from './heuristics';
@@ -263,7 +263,9 @@ async function readExtracted(file: File, mode: ParseMode, extracted: ExtractedFi
 
   const photo = await findPhoto(extracted, ai);
   if (!photo) parsed.warnings.push('No photo found in this CV.');
-  return { parsed, method, photo };
+  // The AI's reply and OCR text have not been through the file reader's clean-up: one stray character
+  // in them and the database refuses the whole candidate.
+  return { parsed: storableValue(parsed), method, photo };
 }
 
 export { emptyParsedCv };
