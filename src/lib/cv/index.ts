@@ -1,10 +1,11 @@
 import { backend } from '../backend';
+import { explainNewVersionError } from '../newVersion';
 import { extensionOf, extractFile, ocrPages, type ExtractedFile } from './extract';
 import { canonicalIndustry, emptyParsedCv, normalizeDate, parseCvText, type ParsedCv } from './heuristics';
 import { canvasToJpeg, cropFraction, findPhotoOnPage, pickBestPhoto } from './photo';
 
 export type { ParsedCv } from './heuristics';
-export { ACCEPTED_EXTENSIONS, extensionOf, MIME_BY_EXTENSION } from './extract';
+export { ACCEPTED_EXTENSIONS, extensionOf, MIME_BY_EXTENSION, warmCvReaders } from './extract';
 
 export type ParseMode = 'rules' | 'ai';
 
@@ -194,7 +195,9 @@ async function findPhoto(extracted: ExtractedFile, ai: any): Promise<Blob | null
 }
 
 export async function parseCvFile(file: File, mode: ParseMode): Promise<ParsedFile> {
-  const extracted = await extractFile(file);
+  const extracted = await extractFile(file).catch((error) => {
+    throw explainNewVersionError(error);
+  });
   try {
     return await readExtracted(file, mode, extracted);
   } finally {

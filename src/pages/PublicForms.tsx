@@ -4,9 +4,10 @@ import { useParams } from 'react-router-dom';
 import fullLogo from '../assets/images/Bitopi_Logo_Final.png';
 import { Button, errorText, IconButton, Select, Spinner, TextArea, TextInput } from '../components/ui';
 import { backend } from '../lib/backend';
-import { extensionOf, MIME_BY_EXTENSION, parseCvFile } from '../lib/cv';
+import { extensionOf, MIME_BY_EXTENSION, parseCvFile, warmCvReaders } from '../lib/cv';
 import { genderOf } from '../lib/filters';
 import { classNames, todayIso } from '../lib/format';
+import { holdReload, isNewVersionError, reloadForNewVersion } from '../lib/newVersion';
 import type { EducationItem, ExperienceItem, PublicBucket, ReviewInvite } from '../types';
 
 const MAX_BYTES = 15 * 1024 * 1024;
@@ -71,6 +72,24 @@ export function ApplyPage() {
   useEffect(() => {
     backend.rpc<PublicBucket | null>('get_public_bucket', { p_code: code }).then(setBucket).catch(() => setBucket(null));
   }, [code]);
+
+  // The CV readers load as the form opens. If they cannot be fetched, the page reloads now, before the applicant
+  // has typed anything; after that, nothing reloads the form under them.
+  useEffect(() => {
+    let cancelled = false;
+    let release: (() => void) | undefined;
+    warmCvReaders()
+      .catch((error) => {
+        if (isNewVersionError(error)) reloadForNewVersion();
+      })
+      .finally(() => {
+        if (!cancelled) release = holdReload();
+      });
+    return () => {
+      cancelled = true;
+      release?.();
+    };
+  }, []);
 
   const set = (patch: Partial<typeof EMPTY_FORM>) => setForm((current) => ({ ...current, ...patch }));
 

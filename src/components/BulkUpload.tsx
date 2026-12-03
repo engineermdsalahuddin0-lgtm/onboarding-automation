@@ -2,8 +2,9 @@ import { AlertTriangle, CheckCircle2, FileUp, Info, Loader2, Sparkles, Timer, Tr
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { backend } from '../lib/backend';
-import { aiHeaders, expandUploads, extensionOf, MIME_BY_EXTENSION, parseCvFile, type ParseMode, type ParsedFile } from '../lib/cv';
+import { aiHeaders, expandUploads, extensionOf, MIME_BY_EXTENSION, parseCvFile, warmCvReaders, type ParseMode, type ParsedFile } from '../lib/cv';
 import { classNames } from '../lib/format';
+import { holdReload, isNewVersionError, reloadForNewVersion } from '../lib/newVersion';
 import { normalizePhone } from '../lib/pipeline';
 import { useStore } from '../lib/store';
 import type { Candidate } from '../types';
@@ -118,6 +119,18 @@ export function BulkUploadDialog({ onClose, bucketId }: Props) {
   }, []);
 
   useEffect(() => () => rowsRef.current.forEach((row) => row.photoUrl && URL.revokeObjectURL(row.photoUrl)), []);
+
+  // The CV readers load as the dialog opens, before anything is dropped. If they cannot be fetched (a deploy
+  // removed this build's files, or the connection dropped), the page reloads now, while there is nothing to lose.
+  useEffect(() => {
+    warmCvReaders().catch((error) => {
+      if (isNewVersionError(error)) reloadForNewVersion();
+    });
+  }, []);
+
+  // Dropped files live only in this page: while there are any, nothing reloads it.
+  const hasRows = rows.length > 0;
+  useEffect(() => (hasRows ? holdReload() : undefined), [hasRows]);
 
   const patchRow = useCallback((id: string, patch: Partial<QueueRow>) => {
     setRows((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));

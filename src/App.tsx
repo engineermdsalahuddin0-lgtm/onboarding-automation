@@ -1,27 +1,44 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ComponentType } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { Spinner, ToastProvider } from './components/ui';
 import { backendMisconfigured } from './lib/backend';
+import { isNewVersionError, reloadForNewVersion } from './lib/newVersion';
 import { StoreProvider, useStore } from './lib/store';
 import { AccessPending, LoginPage, SetupRequired } from './pages/Auth';
 import { DashboardPage } from './pages/Dashboard';
 
-const RequisitionsPage = lazy(() => import('./pages/Requisitions').then((m) => ({ default: m.RequisitionsPage })));
-const BucketsPage = lazy(() => import('./pages/Buckets').then((m) => ({ default: m.BucketsPage })));
-const BucketDetailPage = lazy(() => import('./pages/BucketDetail').then((m) => ({ default: m.BucketDetailPage })));
-const SelectedPage = lazy(() => import('./pages/Selected').then((m) => ({ default: m.SelectedPage })));
-const DocumentsPage = lazy(() => import('./pages/Documents').then((m) => ({ default: m.DocumentsPage })));
-const ReviewsPage = lazy(() => import('./pages/Reviews').then((m) => ({ default: m.ReviewsPage })));
-const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
-const QuestionsPage = lazy(() => import('./pages/Questions').then((m) => ({ default: m.QuestionsPage })));
-const QuestionPaperPage = lazy(() => import('./pages/Questions').then((m) => ({ default: m.QuestionPaperPage })));
-const ActivityPage = lazy(() => import('./pages/Activity').then((m) => ({ default: m.ActivityPage })));
-const ApplyPage = lazy(() => import('./pages/PublicForms').then((m) => ({ default: m.ApplyPage })));
-const ReviewFormPage = lazy(() => import('./pages/PublicForms').then((m) => ({ default: m.ReviewFormPage })));
-const MyInterviewsPage = lazy(() => import('./pages/MyInterviews').then((m) => ({ default: m.MyInterviewsPage })));
-const InterviewersPage = lazy(() => import('./pages/Interviewers').then((m) => ({ default: m.InterviewersPage })));
-const GuestInterviewPage = lazy(() => import('./pages/GuestInterview').then((m) => ({ default: m.GuestInterviewPage })));
+/**
+ * A page loaded when first opened. If it cannot be fetched (a tab left open across a deploy asks for the old
+ * build's file, or the connection dropped), the app reloads instead, and the spinner shows until it has.
+ */
+function lazyPage<Props>(load: () => Promise<ComponentType<Props>>) {
+  return lazy(() =>
+    load().then(
+      (page) => ({ default: page }),
+      (error) => {
+        if (isNewVersionError(error) && reloadForNewVersion()) return new Promise<never>(() => {});
+        throw error;
+      },
+    ),
+  );
+}
+
+const RequisitionsPage = lazyPage(() => import('./pages/Requisitions').then((m) => m.RequisitionsPage));
+const BucketsPage = lazyPage(() => import('./pages/Buckets').then((m) => m.BucketsPage));
+const BucketDetailPage = lazyPage(() => import('./pages/BucketDetail').then((m) => m.BucketDetailPage));
+const SelectedPage = lazyPage(() => import('./pages/Selected').then((m) => m.SelectedPage));
+const DocumentsPage = lazyPage(() => import('./pages/Documents').then((m) => m.DocumentsPage));
+const ReviewsPage = lazyPage(() => import('./pages/Reviews').then((m) => m.ReviewsPage));
+const SettingsPage = lazyPage(() => import('./pages/Settings').then((m) => m.SettingsPage));
+const QuestionsPage = lazyPage(() => import('./pages/Questions').then((m) => m.QuestionsPage));
+const QuestionPaperPage = lazyPage(() => import('./pages/Questions').then((m) => m.QuestionPaperPage));
+const ActivityPage = lazyPage(() => import('./pages/Activity').then((m) => m.ActivityPage));
+const ApplyPage = lazyPage(() => import('./pages/PublicForms').then((m) => m.ApplyPage));
+const ReviewFormPage = lazyPage(() => import('./pages/PublicForms').then((m) => m.ReviewFormPage));
+const MyInterviewsPage = lazyPage(() => import('./pages/MyInterviews').then((m) => m.MyInterviewsPage));
+const InterviewersPage = lazyPage(() => import('./pages/Interviewers').then((m) => m.InterviewersPage));
+const GuestInterviewPage = lazyPage(() => import('./pages/GuestInterview').then((m) => m.GuestInterviewPage));
 
 function Staff() {
   const { user, loadingUser, loadingData, loadError } = useStore();

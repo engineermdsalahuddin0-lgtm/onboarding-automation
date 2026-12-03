@@ -24,11 +24,36 @@ export interface ExtractedFile {
 const SCANNED_CHARS_PER_PAGE = 40;
 const MAX_OCR_PAGES = 5;
 
-async function loadPdfJs() {
-  const pdfjs = await import('pdfjs-dist');
-  const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-  return pdfjs;
+interface PdfReader {
+  pdfjs: typeof import('pdfjs-dist');
+  worker: import('pdfjs-dist').PDFWorker;
+}
+
+let pdfReader: Promise<PdfReader> | null = null;
+
+// The PDF reader and one worker for every file are loaded once and kept while the page is open, so reading a PDF
+// fetches nothing more: not after a deploy has removed this build's files, nor on a dropped connection.
+function loadPdfJs(): Promise<PdfReader> {
+  pdfReader ??= (async () => {
+    const pdfjs = await import('pdfjs-dist');
+    const workerUrl = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+    pdfjs.GlobalWorkerOptions.workerSrc = workerUrl.default;
+    const worker = new pdfjs.PDFWorker();
+    await worker.promise;
+    return { pdfjs, worker };
+  })().catch((error) => {
+    pdfReader = null;
+    throw error;
+  });
+  return pdfReader;
+}
+
+/**
+ * Loads every reader a CV can need, before any file is dropped. Once loaded they stay, so a deploy while the
+ * upload is open cannot take them away halfway through a batch.
+ */
+export async function warmCvReaders(): Promise<void> {
+  await Promise.all([loadPdfJs(), import('mammoth'), import('jszip'), import('tesseract.js')]);
 }
 
 interface TextItemLike {
@@ -249,10 +274,12 @@ async function renderPage(page: any, scale: number): Promise<HTMLCanvasElement> 
 }
 
 async function extractPdf(file: Blob): Promise<ExtractedFile> {
-  const pdfjs = await loadPdfJs();
+  const { pdfjs, worker } = await loadPdfJs();
   const data = new Uint8Array(await file.arrayBuffer());
+  // A document given the shared worker leaves it running when the document is closed.
   const doc = await pdfjs.getDocument({
     data,
+    worker,
     cMapUrl: '/vendor/pdfjs/cmaps/',
     cMapPacked: true,
     standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
